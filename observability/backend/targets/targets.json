@@ -1,0 +1,20 @@
+[
+  {
+    "targets": [
+      "https://code-fudji.vercel.app/"
+    ],
+    "labels": {
+      "job": "blackbox",
+      "instance": "https://code-fudji.vercel.app/"
+    }
+  },
+  {
+    "targets": [
+      "https://urop-test.vercel.app/"
+    ],
+    "labels": {
+      "job": "blackbox",
+      "instance": "https://urop-test.vercel.app/"
+    }
+  }
+]

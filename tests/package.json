@@ -1,0 +1,9 @@
+{
+  "name": "urop-test",
+  "version": "1.0.0",
+  "description": "Sweeyam Anomaly Simulation & Chaos Testbed",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

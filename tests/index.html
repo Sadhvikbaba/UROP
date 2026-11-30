@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sweeyam Anomaly Simulation & Chaos Testbed</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-primary: #0a0e17;
+      --bg-surface: rgba(18, 26, 43, 0.75);
+      --bg-card: rgba(23, 33, 56, 0.65);
+      --border-color: rgba(255, 255, 255, 0.08);
+      --border-glow: rgba(99, 102, 241, 0.25);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent-primary: #6366f1;
+      --accent-secondary: #06b6d4;
+      --danger: #ef4444;
+      --danger-glow: rgba(239, 68, 68, 0.35);
+      --warning: #f59e0b;
+      --warning-glow: rgba(245, 158, 11, 0.35);
+      --success: #10b981;
+      --success-glow: rgba(16, 185, 129, 0.35);
+      --purple: #a855f7;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-primary);
+      background-image: 
+        radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.15) 0px, transparent 50%),
+        radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.12) 0px, transparent 50%),
+        radial-gradient(at 50% 100%, rgba(168, 85, 247, 0.1) 0px, transparent 50%);
+      background-attachment: fixed;
+      color: var(--text-main);
+      min-height: 100vh;
+      padding: 2.5rem 1.5rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .container {
+      max-width: 1200px;
+      width: 100%;
+    }
+
+    /* Header */
+    header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: rgba(99, 102, 241, 0.15);
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      color: #818cf8;
+      padding: 0.35rem 0.9rem;
+      border-radius: 9999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-bottom: 1rem;
+    }
+
+    .badge .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #818cf8;
+      box-shadow: 0 0 10px #818cf8;
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    h1 {
+      font-size: 2.75rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, #ffffff 30%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 0.75rem;
+    }
+
+    p.subtitle {
+      color: var(--text-muted);
+      font-size: 1.1rem;
+      max-width: 650px;
+      margin: 0 auto;
+      line-height: 1.6;
+    }
+
+    /* Target Status Banner */
+    .status-bar {
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 1.25rem 1.75rem;
+      margin-bottom: 2rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+    }
+
+    .server-status {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.35rem 0.85rem;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: var(--success);
+      transition: all 0.3s ease;
+    }
+
+    .status-pill.anomaly {
+      background: rgba(239, 68, 68, 0.15);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: var(--danger);
+      box-shadow: 0 0 16px var(--danger-glow);
+    }
+
+    .metrics-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+
+    .metric-item {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .metric-item span {
+      color: var(--text-main);
+      font-weight: 600;
+    }
+
+    /* Grid Layout */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 2rem;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-color);
+      border-radius: 20px;
+      padding: 1.75rem;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .card:hover {
+      border-color: var(--border-glow);
+      transform: translateY(-2px);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .card-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.25rem;
+      background: rgba(99, 102, 241, 0.12);
+      border: 1px solid rgba(99, 102, 241, 0.25);
+      color: #818cf8;
+    }
+
+    .card-icon.red {
+      background: rgba(239, 68, 68, 0.12);
+      border-color: rgba(239, 68, 68, 0.25);
+      color: var(--danger);
+    }
+
+    .card-icon.amber {
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.25);
+      color: var(--warning);
+    }
+
+    .card-icon.cyan {
+      background: rgba(6, 182, 212, 0.12);
+      border-color: rgba(6, 182, 212, 0.25);
+      color: var(--accent-secondary);
+    }
+
+    .card-title {
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .card-desc {
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      margin-bottom: 1.5rem;
+      flex-grow: 1;
+    }
+
+    .button-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    /* Buttons */
+    .btn {
+      position: relative;
+      font-family: inherit;
+      font-size: 0.92rem;
+      font-weight: 600;
+      padding: 0.85rem 1.25rem;
+      border-radius: 12px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      color: var(--text-main);
+      background: rgba(255, 255, 255, 0.04);
+      border-color: rgba(255, 255, 255, 0.08);
+      text-align: left;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(255, 255, 255, 0.18);
+      transform: translateY(-1px);
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.25);
+      color: #fca5a5;
+    }
+
+    .btn-danger:hover {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: rgba(239, 68, 68, 0.45);
+      box-shadow: 0 4px 16px var(--danger-glow);
+    }
+
+    .btn-warning {
+      background: rgba(245, 158, 11, 0.1);
+      border-color: rgba(245, 158, 11, 0.25);
+      color: #fde68a;
+    }
+
+    .btn-warning:hover {
+      background: rgba(245, 158, 11, 0.2);
+      border-color: rgba(245, 158, 11, 0.45);
+      box-shadow: 0 4px 16px var(--warning-glow);
+    }
+
+    .btn-purple {
+      background: rgba(168, 85, 247, 0.1);
+      border-color: rgba(168, 85, 247, 0.25);
+      color: #d8b4fe;
+    }
+
+    .btn-purple:hover {
+      background: rgba(168, 85, 247, 0.2);
+      border-color: rgba(168, 85, 247, 0.45);
+      box-shadow: 0 4px 16px rgba(168, 85, 247, 0.35);
+    }
+
+    .btn-reset {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.3);
+      color: #6ee7b7;
+    }
+
+    .btn-reset:hover {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(16, 185, 129, 0.5);
+      box-shadow: 0 4px 16px var(--success-glow);
+    }
+
+    /* Terminal Console */
+    .terminal-section {
+      background: rgba(10, 14, 23, 0.85);
+      border: 1px solid var(--border-color);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+      margin-bottom: 2rem;
+    }
+
+    .terminal-header {
+      background: rgba(18, 26, 43, 0.95);
+      padding: 0.85rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .terminal-controls {
+      display: flex;
+      gap: 0.45rem;
+    }
+
+    .term-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+    }
+
+    .term-dot.red { background: #ef4444; }
+    .term-dot.yellow { background: #f59e0b; }
+    .term-dot.green { background: #10b981; }
+
+    .terminal-title {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+
+    .terminal-actions button {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      padding: 0.25rem 0.5rem;
+      border-radius: 4px;
+    }
+
+    .terminal-actions button:hover {
+      color: var(--text-main);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .terminal-body {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.85rem;
+      padding: 1.25rem;
+      max-height: 280px;
+      overflow-y: auto;
+      line-height: 1.6;
+    }
+
+    .log-line {
+      margin-bottom: 0.35rem;
+      word-break: break-all;
+    }
+
+    .log-time {
+      color: #64748b;
+      margin-right: 0.5rem;
+    }
+
+    .log-error {
+      color: #f87171;
+    }
+
+    .log-warn {
+      color: #fbbf24;
+    }
+
+    .log-info {
+      color: #38bdf8;
+    }
+
+    .log-success {
+      color: #4ade80;
+    }
+
+    /* Instructions Box */
+    .guide-box {
+      background: rgba(99, 102, 241, 0.06);
+      border: 1px solid rgba(99, 102, 241, 0.2);
+      border-radius: 16px;
+      padding: 1.5rem 1.75rem;
+      font-size: 0.95rem;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+
+    .guide-box strong {
+      color: var(--text-main);
+    }
+
+    .guide-box code {
+      font-family: 'JetBrains Mono', monospace;
+      background: rgba(0, 0, 0, 0.3);
+      padding: 0.2rem 0.4rem;
+      border-radius: 4px;
+      color: #a5b4fc;
+    }
+
+    @media (max-width: 768px) {
+      h1 { font-size: 2rem; }
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header>
+      <div class="badge">
+        <span class="dot"></span>
+        Multi-Modal ML Chaos Engine
+      </div>
+      <h1>Anomaly & Error Trigger Console</h1>
+      <p class="subtitle">
+        Inject HTTP failures, runtime crashes, severe latency, and critical log exceptions to verify detection by the Prometheus & Loki ML Model.
+      </p>
+    </header>
+
+    <!-- Real-time Status Bar -->
+    <div class="status-bar" style="flex-wrap: wrap; gap: 1rem;">
+      <div class="server-status" style="display: flex; align-items: center; gap: 0.75rem;">
+        <span class="status-pill" id="health-pill">
+          ● Status: Normal (200 OK)
+        </span>
+        <div style="display: flex; align-items: center; gap: 0.5rem; background: rgba(0,0,0,0.3); padding: 0.35rem 0.75rem; border-radius: 8px; border: 1px solid var(--border-color);">
+          <span style="font-size: 0.8rem; color: var(--text-muted);">Monitored Target:</span>
+          <input id="target-input" type="text" value="https://code-fudji.vercel.app/" style="background: transparent; border: none; color: #818cf8; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; width: 260px; outline: none;" placeholder="Target URL" />
+        </div>
+      </div>
+      <div class="metrics-pills">
+        <div class="metric-item">ML Anomaly Score: <span id="ml-score" style="color: #10b981; font-weight: bold;">0.00</span></div>
+        <div class="metric-item">Active Mode: <span id="current-mode">Standard 200 OK</span></div>
+        <div class="metric-item">Injected Latency: <span id="current-delay">0 ms</span></div>
+        <div class="metric-item">Errors Fired: <span id="error-counter">0</span></div>
+      </div>
+    </div>
+
+    <!-- Interactive Grid -->
+    <div class="grid">
+      <!-- Card 1: HTTP & Prometheus Status Codes -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon red">⚡</div>
+          <h2 class="card-title">Prometheus Probe Failures</h2>
+        </div>
+        <p class="card-desc">
+          Triggers HTTP server-side errors & endpoint failures that cause Prometheus Blackbox <code>probe_success = 0</code> and <code>probe_http_status_code >= 500</code>.
+        </p>
+        <div class="button-stack">
+          <button class="btn btn-danger" onclick="triggerHttpStatus(500, 'Internal Server Error (Crash in controller)')">
+            <span>Trigger HTTP 500 Server Error</span>
+            <span class="btn-badge">ML Score +0.90</span>
+          </button>
+          <button class="btn btn-danger" onclick="triggerHttpStatus(503, 'Service Unavailable (Database connection pool exhausted)')">
+            <span>Trigger HTTP 503 Service Unavailable</span>
+            <span class="btn-badge">ML Score +0.90</span>
+          </button>
+          <button class="btn btn-warning" onclick="triggerHttpStatus(404, 'Endpoint Not Found (/api/v1/missing)')">
+            <span>Trigger HTTP 404 Route Failure</span>
+            <span class="btn-badge">ML Score +0.70</span>
+          </button>
+          <button class="btn btn-warning" onclick="triggerHttpStatus(400, 'Bad Request (Payload validation failure)')">
+            <span>Trigger HTTP 400 Bad Request</span>
+            <span class="btn-badge">ML Score +0.50</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 2: Latency & Timeout Outliers -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon amber">⏱️</div>
+          <h2 class="card-title">Latency Outliers & Spikes</h2>
+        </div>
+        <p class="card-desc">
+          Simulates slow database queries or thread blocking. The ML model detects latency outliers via <code>probe_duration_seconds</code>.
+        </p>
+        <div class="button-stack">
+          <button class="btn btn-danger" onclick="triggerLatency(4500, 'Severe Latency Spike (Thread locked in synchronous computation)')">
+            <span>Inject 4.5s Severe Delay (>3.0s)</span>
+            <span class="btn-badge">ML Score +0.60</span>
+          </button>
+          <button class="btn btn-warning" onclick="triggerLatency(2000, 'High Response Latency (Slow SQL query)')">
+            <span>Inject 2.0s High Delay (>1.5s)</span>
+            <span class="btn-badge">ML Score +0.30</span>
+          </button>
+          <button class="btn btn-purple" onclick="triggerClientLock()">
+            <span>Simulate CPU Core Lockup (1.5s)</span>
+            <span class="btn-badge">Browser Lag</span>
+          </button>
+          <button class="btn btn-reset" onclick="resetServerState()">
+            <span>✓ Restore 200 OK & Normal Latency</span>
+            <span class="btn-badge">Clean</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 3: Loki Log Pattern Exceptions -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon cyan">📜</div>
+          <h2 class="card-title">Loki Critical Log Patterns</h2>
+        </div>
+        <p class="card-desc">
+          Emits critical exception keywords and stack traces classified by the ML NLP Engine (<code>LogAnomalyDetector</code>).
+        </p>
+        <div class="button-stack">
+          <button class="btn btn-danger" onclick="emitLokiLog('Database connection refused at postgresql://main-db:5432')">
+            <span>Database connection refused</span>
+            <span class="btn-badge">Loki +0.75</span>
+          </button>
+          <button class="btn btn-danger" onclick="emitLokiLog('FATAL: OutOfMemoryError - OOMKilled container sweeyam-core')">
+            <span>Fatal OOMKilled Exception</span>
+            <span class="btn-badge">Loki +0.75</span>
+          </button>
+          <button class="btn btn-danger" onclick="emitLokiLog('Deadlock detected on resource locks - Transaction aborted')">
+            <span>Deadlock Detected Exception</span>
+            <span class="btn-badge">Loki +0.75</span>
+          </button>
+          <button class="btn btn-warning" onclick="emitLokiLog('WARN: Connection reset by peer after 5 retry failed attempts')">
+            <span>Warning: Connection Reset / Retry</span>
+            <span class="btn-badge">Loki +0.25</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 4: Client-side JavaScript Runtime Exceptions -->
+      <div class="card">
+        <div class="card-header">
+          <div class="card-icon purple">💥</div>
+          <h2 class="card-title">Client-Side Runtime Crashes</h2>
+        </div>
+        <p class="card-desc">
+          Triggers unhandled browser JavaScript runtime errors, null pointer references, and unhandled promise rejections.
+        </p>
+        <div class="button-stack">
+          <button class="btn btn-danger" onclick="triggerTypeError()">
+            <span>Trigger TypeError (Null Pointer)</span>
+            <span class="btn-badge">Uncaught</span>
+          </button>
+          <button class="btn btn-danger" onclick="triggerReferenceError()">
+            <span>Trigger ReferenceError</span>
+            <span class="btn-badge">Undefined</span>
+          </button>
+          <button class="btn btn-warning" onclick="triggerUnhandledPromise()">
+            <span>Unhandled Promise Rejection</span>
+            <span class="btn-badge">Async Error</span>
+          </button>
+          <button class="btn btn-warning" onclick="triggerSyntaxEval()">
+            <span>Eval SyntaxError Exception</span>
+            <span class="btn-badge">Parse Fail</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Event Terminal -->
+    <div class="terminal-section">
+      <div class="terminal-header">
+        <div class="terminal-controls">
+          <span class="term-dot red"></span>
+          <span class="term-dot yellow"></span>
+          <span class="term-dot green"></span>
+        </div>
+        <div class="terminal-title">Chaos Event Log & Telemetry Stream</div>
+        <div class="terminal-actions">
+          <button onclick="clearLogs()">Clear Console</button>
+        </div>
+      </div>
+      <div class="terminal-body" id="terminal-body">
+        <div class="log-line log-info">
+          <span class="log-time">[SYSTEM READY]</span> Test suite initialized. Ready to simulate Prometheus probe and Loki log anomalies.
+        </div>
+      </div>
+    </div>
+
+    <!-- Instructions Guide -->
+    <div class="guide-box">
+      <strong>💡 How to test with the ML Model:</strong><br />
+      1. Start the companion test server: <code>cd tests && node server.js</code> (runs on port <code>5000</code>).<br />
+      2. Add <code>http://localhost:5000</code> (or your machine IP/host) to <code>observability/backend/targets/targets.json</code>.<br />
+      3. Click any of the error buttons above to simulate anomalies.<br />
+      4. Trigger ML analysis via <code>curl -X POST "http://localhost:8000/analyze"</code> or wait for the 30-second scheduler run to inspect the generated anomaly score and repair diagnosis!
+    </div>
+  </div>
+
+  <script>
+    let totalErrors = 0;
+    const FASTAPI_URL = "http://localhost:8000";
+
+    function getTargetUrl() {
+      const el = document.getElementById('target-input');
+      return (el && el.value.trim()) ? el.value.trim() : "https://code-fudji.vercel.app/";
+    }
+
+    // Helper: Logging to in-page terminal
+    function logToTerminal(message, type = 'info') {
+      const body = document.getElementById('terminal-body');
+      const time = new Date().toLocaleTimeString();
+      const div = document.createElement('div');
+      div.className = `log-line log-${type}`;
+      div.innerHTML = `<span class="log-time">[${time}]</span> ${message}`;
+      body.appendChild(div);
+      body.scrollTop = body.scrollHeight;
+    }
+
+    function clearLogs() {
+      document.getElementById('terminal-body').innerHTML = `
+        <div class="log-line log-info"><span class="log-time">[CLEARED]</span> Console ready.</div>
+      `;
+    }
+
+    function updateCounters() {
+      totalErrors++;
+      document.getElementById('error-counter').innerText = totalErrors;
+    }
+
+    // Core Telemetry Dispatcher to Sweeyam ML Engine
+    async function sendTelemetry(eventType, data = {}) {
+      const target = getTargetUrl();
+      try {
+        const resp = await fetch(`${FASTAPI_URL}/telemetry/report`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            target: target,
+            event_type: eventType,
+            ...data
+          })
+        });
+
+        if (resp.ok) {
+          const res = await resp.json();
+          const scoreEl = document.getElementById('ml-score');
+          if (scoreEl) {
+            scoreEl.innerText = res.fused_anomaly_score.toFixed(2);
+            scoreEl.style.color = res.needs_repair ? "#ef4444" : "#10b981";
+          }
+          if (res.needs_repair) {
+            logToTerminal(`[ML ENGINE ALERT] Anomaly Detected! Score: ${res.fused_anomaly_score.toFixed(2)} | Target: ${target}`, 'error');
+            logToTerminal(`[ML DIAGNOSIS] ${res.reasons}`, 'warn');
+          } else {
+            logToTerminal(`[ML ENGINE] Target: ${target} | Status: Healthy (Score: ${res.fused_anomaly_score.toFixed(2)})`, 'info');
+          }
+        }
+      } catch (err) {
+        logToTerminal(`Note: FastAPI ML engine (${FASTAPI_URL}) not reachable: ${err.message}`, 'info');
+      }
+    }
+
+    // 1. HTTP Status State Injector
+    async function triggerHttpStatus(code, desc) {
+      updateCounters();
+      logToTerminal(`[HTTP ${code}] Injected server state: ${desc}`, 'error');
+      
+      const pill = document.getElementById('health-pill');
+      const mode = document.getElementById('current-mode');
+      
+      pill.className = 'status-pill anomaly';
+      pill.innerHTML = `⚠️ State: HTTP ${code} (${desc.split(' ')[0]})`;
+      mode.innerText = `HTTP ${code}`;
+
+      // Notify FastAPI ML Engine directly
+      await sendTelemetry('status', { code: code, message: desc });
+
+      // Notify local test server if running
+      try {
+        await fetch(`/api/chaos/status?code=${code}&message=${encodeURIComponent(desc)}`, { method: 'POST' });
+        logToTerminal(`Companion server state updated: Returning HTTP ${code} to Blackbox probes`, 'warn');
+      } catch (err) {
+        // Expected when running on Vercel or without local node server.js
+      }
+    }
+
+    // 2. Latency Spikes
+    async function triggerLatency(ms, desc) {
+      updateCounters();
+      logToTerminal(`[LATENCY] Injected ${ms}ms delay: ${desc}`, 'warn');
+      document.getElementById('current-delay').innerText = `${ms} ms`;
+      
+      // Notify FastAPI ML Engine directly
+      await sendTelemetry('latency', { latency_ms: ms, message: desc });
+
+      try {
+        await fetch(`/api/chaos/latency?ms=${ms}`, { method: 'POST' });
+        logToTerminal(`Companion server probe delay set to ${ms}ms.`, 'warn');
+      } catch (err) {}
+    }
+
+    // 3. Reset Server State
+    async function resetServerState() {
+      const pill = document.getElementById('health-pill');
+      const mode = document.getElementById('current-mode');
+      pill.className = 'status-pill';
+      pill.innerHTML = `● Status: Normal (200 OK)`;
+      mode.innerText = `Standard 200 OK`;
+      document.getElementById('current-delay').innerText = `0 ms`;
+      logToTerminal(`[RESET] Server restored to healthy 200 OK with 0ms latency.`, 'success');
+
+      // Notify FastAPI ML Engine
+      await sendTelemetry('reset', {});
+
+      try {
+        await fetch(`/api/chaos/reset`, { method: 'POST' });
+      } catch (err) {}
+    }
+
+    // 4. Loki Log Pattern Injector
+    async function emitLokiLog(logMessage) {
+      updateCounters();
+      logToTerminal(`[LOKI EMIT] "${logMessage}"`, 'error');
+
+      // Notify FastAPI ML Engine directly
+      await sendTelemetry('log', { message: logMessage });
+
+      try {
+        await fetch(`/api/chaos/log?msg=${encodeURIComponent(logMessage)}`, { method: 'POST' });
+      } catch (err) {
+        console.error(logMessage);
+      }
+    }
+
+    // 5. Client-Side Runtime Crashes
+    function triggerTypeError() {
+      updateCounters();
+      logToTerminal(`[RUNTIME ERROR] Triggering TypeError (reading property of null)...`, 'error');
+      const err = "Uncaught TypeError: Cannot read properties of null (reading 'triggerFatalCrash')";
+      sendTelemetry('runtime_error', { error_trace: err });
+
+      setTimeout(() => {
+        const nullObject = null;
+        nullObject.triggerFatalCrash();
+      }, 50);
+    }
+
+    function triggerReferenceError() {
+      updateCounters();
+      logToTerminal(`[RUNTIME ERROR] Triggering ReferenceError (calling non-existent function)...`, 'error');
+      const err = "Uncaught ReferenceError: nonExistentFunctionCall is not defined";
+      sendTelemetry('runtime_error', { error_trace: err });
+
+      setTimeout(() => {
+        nonExistentFunctionCall();
+      }, 50);
+    }
+
+    function triggerUnhandledPromise() {
+      updateCounters();
+      logToTerminal(`[RUNTIME ERROR] Triggering UnhandledPromiseRejection (Database connection refused)...`, 'warn');
+      const err = "UnhandledPromiseRejection: database connection refused at 10.0.0.4:5432";
+      sendTelemetry('runtime_error', { error_trace: err });
+
+      Promise.reject(new Error(err));
+    }
+
+    function triggerSyntaxEval() {
+      updateCounters();
+      logToTerminal(`[RUNTIME ERROR] Triggering SyntaxError in dynamic evaluator...`, 'error');
+      const err = "Uncaught SyntaxError: Unexpected token '%'";
+      sendTelemetry('runtime_error', { error_trace: err });
+
+      try {
+        eval("const invalid = %%%;");
+      } catch (e) {
+        throw e;
+      }
+    }
+
+    function triggerClientLock() {
+      logToTerminal(`[CPU SPIKE] Locking main JavaScript thread for 1.5 seconds...`, 'warn');
+      sendTelemetry('latency', { latency_ms: 1500, message: "Thread locked in synchronous computation" });
+
+      const start = Date.now();
+      while (Date.now() - start < 1500) {
+        // Synchronous loop blocking thread
+      }
+      logToTerminal(`[CPU SPIKE] Thread released after 1500ms.`, 'info');
+    }
+
+    // Global Error Listeners to capture & mirror errors to UI and FastAPI
+    window.addEventListener('error', (event) => {
+      const msg = `[UNCAUGHT EXCEPTION] ${event.message} at ${event.filename || 'inline'}:${event.lineno}`;
+      logToTerminal(msg, 'error');
+      sendTelemetry('runtime_error', { error_trace: msg });
+    });
+
+    window.addEventListener('unhandledrejection', (event) => {
+      const msg = `[UNHANDLED REJECTION] ${event.reason}`;
+      logToTerminal(msg, 'warn');
+      sendTelemetry('runtime_error', { error_trace: msg });
+    });
+  </script>
+</body>
+</html>
