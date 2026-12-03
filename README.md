@@ -1,14 +1,29 @@
 # ⚡ Sweeyam — Autonomous Observability & AI Code Repair
 
-**Sweeyam** is an autonomous self-healing DevOps platform that continuously monitors live deployed web applications using Prometheus Blackbox probes and Loki log aggregation. When runtime anomalies, latency spikes, or HTTP 500 failures are detected, an ML probe engine correlates the signals, synthesizes a root-cause diagnosis, and prompts Gemini AI to automatically generate, verify, and commit code patches or Pull Requests directly to GitHub.
+**Sweeyam** is an autonomous self-healing DevOps platform that continuously monitors live deployed web applications using Prometheus Blackbox probes and Loki log aggregation. When runtime anomalies, latency spikes, or HTTP 500 failures are detected by the multi-modal ML engine (thresholds + active `IsolationForest` + log NLP), anomalies are dispatched to the backend webhook and queued in Redis (`sweeyam:repair_queue`) for an AI worker to diagnose and synthesize Gemini AI code repairs or Pull Requests on GitHub.
 
 ---
 
-## 🚀 Quick Run (App & Dashboard)
+## 🚀 Quick Run (Infrastructure, Backend & Dashboard)
 
-Run the Sweeyam Web Platform (React Frontend + Express Backend) in 2 simple steps.
+### 0. Start PostgreSQL & Redis Containers (Recommended)
+From the `app` directory:
+```powershell
+cd app
 
-### 1. Start the Backend API Server
+# Start PostgreSQL (5432) and Redis (6379)
+docker compose up -d
+```
+> **Note:** If you already have a Redis container running on port `6379` (for example `redis-stack`), start only PostgreSQL to avoid a port conflict:
+> ```powershell
+> docker compose up -d postgres
+> ```
+> Both PostgreSQL and Redis also fall back seamlessly to in-memory stores if unavailable during standalone local development.
+
+---
+
+### 1. Start the Backend API Server & AI Repair Worker
+In a terminal window:
 ```powershell
 # Navigate to the backend directory
 cd app/backend
@@ -16,12 +31,13 @@ cd app/backend
 # Install dependencies (first time only)
 npm install
 
-# Start the backend server (runs on http://localhost:4001)
+# Start the backend server + embedded Redis AI repair worker (runs on http://localhost:4001)
 npm start
 ```
-> **Note:** The backend automatically connects to PostgreSQL if available, or falls back seamlessly to an in-memory database store for instant local development.
-> To enable Gemini AI code synthesis, add your API key to `app/backend/.env`:
-> `GEMINI_API_KEY=your_gemini_api_key`
+> **Notes:**
+> - To enable Gemini AI code synthesis, configure `GEMINI_API_KEY=your_gemini_api_key` in `app/backend/.env`.
+> - The embedded AI worker automatically consumes jobs from Redis queue `sweeyam:repair_queue` (`BLPOP`) to pre-generate `PENDING` repairs. To run the worker as a separate process instead, set `DISABLE_EMBEDDED_WORKER=true` and run `npm run worker` in another terminal.
+> - Verify backend health & Redis queue connectivity at **[http://localhost:4001/health](http://localhost:4001/health)** and **[http://localhost:4001/api/queue/status](http://localhost:4001/api/queue/status)**.
 
 ---
 
@@ -50,7 +66,7 @@ Once built into `app/frontend/dist`, visiting **[http://localhost:4001](http://l
 
 ## 🛠️ Running the Full End-to-End Stack
 
-For complete closed-loop observability and automated anomaly detection:
+For complete closed-loop observability, automated anomaly detection, and Redis-queued AI repair generation:
 
 ### 3. Start Observability Containers (Prometheus, Loki, Blackbox, Grafana)
 In a new terminal window:
@@ -63,6 +79,7 @@ docker compose up -d
 - **Target Ingestion API**: [http://localhost:4000](http://localhost:4000)
 - **Prometheus UI**: [http://localhost:9090](http://localhost:9090)
 - **Blackbox Exporter**: [http://localhost:9115](http://localhost:9115)
+- **Loki API**: [http://localhost:3100](http://localhost:3100)
 - **Grafana Dashboard**: [http://localhost:3000](http://localhost:3000)
 
 ---
@@ -72,13 +89,19 @@ In a new terminal window:
 ```powershell
 cd ML/fastapi
 
+# Create and activate a Python virtual environment (first time only)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
 # Install Python requirements
 pip install -r requirements.txt
 
 # Start the FastAPI analyzer service (runs on http://localhost:8000)
 python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
-The ML engine queries Prometheus metrics and Loki logs every 30 seconds to evaluate health scores and flags anomalies to the main backend webhook.
+- Every 30 seconds, the ML engine queries Prometheus metrics and Loki logs, maintains a per-target metric history buffer (`IF_MIN_SAMPLES=5`, `IF_BUFFER_SIZE=200`), and runs `IsolationForest.fit_predict()` alongside threshold and log-pattern checks.
+- Whenever `needs_repair` is `True`, it automatically dispatches the anomaly to `http://localhost:4001/api/anomalies/webhook` (which records the anomaly and enqueues it into Redis `sweeyam:repair_queue`), with direct Redis queue push fallback if the backend webhook is unreachable or `REDIS_DIRECT_PUSH=true`.
+- Verify status at **[http://localhost:8000/health](http://localhost:8000/health)** and **[http://localhost:8000/queue/status](http://localhost:8000/queue/status)**.
 
 ---
 
@@ -99,9 +122,13 @@ Open **[http://localhost:5000](http://localhost:5000)** to view the test app and
 | Service | Technology | Port | URL |
 | :--- | :--- | :--- | :--- |
 | **Frontend App** | React 19 + Vite | `5173` | [http://localhost:5173](http://localhost:5173) |
-| **Backend API** | Node.js Express | `4001` | [http://localhost:4001](http://localhost:4001) |
+| **Backend API & Worker** | Node.js Express + ioredis | `4001` | [http://localhost:4001](http://localhost:4001) |
 | **Chaos Test App** | Node.js HTTP | `5000` | [http://localhost:5000](http://localhost:5000) |
 | **ML Anomaly Engine** | FastAPI + Scikit-Learn | `8000` | [http://localhost:8000](http://localhost:8000) |
 | **Observability Backend** | Node.js Target Sync | `4000` | [http://localhost:4000](http://localhost:4000) |
 | **Prometheus** | Prometheus | `9090` | [http://localhost:9090](http://localhost:9090) |
+| **Blackbox Exporter** | Prometheus Blackbox | `9115` | [http://localhost:9115](http://localhost:9115) |
+| **Loki** | Grafana Loki | `3100` | [http://localhost:3100](http://localhost:3100) |
 | **Grafana** | Grafana | `3000` | [http://localhost:3000](http://localhost:3000) |
+| **PostgreSQL** | Postgres 15 | `5432` | `localhost:5432` |
+| **Redis** | Redis Alpine / Stack | `6379` | `localhost:6379` |

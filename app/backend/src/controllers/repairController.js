@@ -1,12 +1,12 @@
 const { query, isDbConnected, inMemoryStore } = require("../config/db");
 const githubService = require("../services/githubService");
-const geminiService = require("../services/geminiService");
+const repairService = require("../services/repairService");
 const { getUserToken } = require("./githubController");
 
 // 1. Generate AI Code Repair (Step 1 of "Correct It")
 async function generateRepair(req, res) {
   try {
-    const { anomalyId, projectId } = req.body;
+    const { anomalyId, projectId, forceRegenerate } = req.body;
     const userId = req.user.id;
 
     if (!anomalyId && !projectId) {
@@ -22,7 +22,7 @@ async function generateRepair(req, res) {
     if (isDbConnected()) {
       if (anomalyId) {
         const aRes = await query(
-          `SELECT a.*, p.name as project_name, p.repo_owner, p.repo_name, p.default_branch, p.deployed_url, p.user_id
+          `SELECT a.*, p.id as proj_id, p.name as project_name, p.repo_owner, p.repo_name, p.default_branch, p.deployed_url, p.user_id
            FROM anomalies a
            JOIN projects p ON p.id = a.project_id
            WHERE a.id = $1`,
@@ -53,114 +53,47 @@ async function generateRepair(req, res) {
       return res.status(404).json({ error: "Project or Anomaly not found" });
     }
 
-    // Get GitHub Token
-    const token = await getUserToken(userId, req.headers["x-github-token"]);
+    const resolvedProjId = project.proj_id || project.project_id || project.id;
 
-    // Fetch relevant source files from GitHub
-    let filesToInspect = [];
-    if (token) {
-      try {
-        const tree = await githubService.getRepoTree(
-          token,
-          project.repo_owner,
-          project.repo_name,
-          project.default_branch || "main"
-        );
+    // Return pre-generated repair from Redis AI worker if available
+    if (anomaly && !forceRegenerate) {
+      const existingRepair = await repairService.findExistingPendingRepair(anomaly.id);
+      if (existingRepair) {
+        const parsedFiles = Array.isArray(existingRepair.repaired_files)
+          ? existingRepair.repaired_files
+          : typeof existingRepair.repaired_files === "string"
+          ? JSON.parse(existingRepair.repaired_files)
+          : [];
 
-        // Filter primary code files (js, ts, py, html, json, etc.)
-        const primaryFiles = tree
-          .filter(
-            (f) =>
-              (f.path.endsWith(".js") ||
-                f.path.endsWith(".ts") ||
-                f.path.endsWith(".py") ||
-                f.path.endsWith(".html") ||
-                f.path.endsWith(".json")) &&
-              !f.path.includes("node_modules") &&
-              !f.path.includes("package-lock")
-          )
-          .slice(0, 5); // Inspect top 5 relevant source files
-
-        for (const f of primaryFiles) {
-          try {
-            const contentObj = await githubService.getFileContent(
-              token,
-              project.repo_owner,
-              project.repo_name,
-              f.path,
-              project.default_branch || "main"
-            );
-            filesToInspect.push(contentObj);
-          } catch (e) {
-            console.warn(`[File Fetch Warning] ${f.path}: ${e.message}`);
-          }
-        }
-      } catch (err) {
-        console.warn(`[GitHub Tree Warning] ${err.message}`);
+        return res.json({
+          success: true,
+          cachedByWorker: true,
+          repairId: existingRepair.id,
+          project: {
+            id: resolvedProjId,
+            name: project.name || project.project_name,
+            repo: `${project.repo_owner}/${project.repo_name}`,
+            branch: project.default_branch || "main",
+          },
+          rootCauseAnalysis: anomaly.reasons || "Root cause analyzed by background AI worker.",
+          suggestedCommitMessage: `fix(${project.name || project.project_name}): automated anomaly repair by Sweeyam AI`,
+          repairedFiles: parsedFiles,
+          diffSummary: existingRepair.diff_content,
+        });
       }
     }
 
-    // Fallback dummy file if repo is empty or token missing
-    if (filesToInspect.length === 0) {
-      filesToInspect.push({
-        path: "server.js",
-        content: `// Sample application entrypoint\nconst express = require('express');\nconst app = express();\n\napp.get('/', (req, res) => {\n  res.send('Running');\n});\n\napp.listen(3000);`,
+    const { repairRecord, repairPatch, project: projectSummary } =
+      await repairService.createRepairForAnomaly({
+        anomaly,
+        project,
+        githubToken: req.headers["x-github-token"] || null,
       });
-    }
-
-    // Call Gemini AI
-    const diagnosis = anomaly
-      ? `${anomaly.reasons} (Target URL: ${anomaly.target_url})`
-      : `High error rate and 500 responses on ${project.deployed_url}`;
-
-    const repairPatch = await geminiService.generateRepairPatch({
-      projectName: project.name,
-      repoOwner: project.repo_owner,
-      repoName: project.repo_name,
-      errorDiagnosis: diagnosis,
-      targetUrl: project.deployed_url,
-      files: filesToInspect,
-    });
-
-    // Save Repair in DB
-    let repairRecord = null;
-    const anomalyIdVal = anomaly ? anomaly.id : null;
-
-    if (isDbConnected()) {
-      const repRes = await query(
-        `INSERT INTO repairs (anomaly_id, project_id, diff_content, repaired_files, status)
-         VALUES ($1, $2, $3, $4, 'PENDING')
-         RETURNING *`,
-        [
-          anomalyIdVal,
-          project.id,
-          repairPatch.diffSummary,
-          JSON.stringify(repairPatch.repairedFiles),
-        ]
-      );
-      repairRecord = repRes.rows[0];
-    } else {
-      repairRecord = {
-        id: inMemoryStore.repairs.length + 1,
-        anomaly_id: anomalyIdVal,
-        project_id: project.id,
-        diff_content: repairPatch.diffSummary,
-        repaired_files: repairPatch.repairedFiles,
-        status: "PENDING",
-        created_at: new Date(),
-      };
-      inMemoryStore.repairs.push(repairRecord);
-    }
 
     return res.json({
       success: true,
       repairId: repairRecord.id,
-      project: {
-        id: project.id,
-        name: project.name,
-        repo: `${project.repo_owner}/${project.repo_name}`,
-        branch: project.default_branch || "main",
-      },
+      project: projectSummary,
       ...repairPatch,
     });
   } catch (err) {

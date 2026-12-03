@@ -4,6 +4,7 @@ const path = require("path");
 const dotenv = require("dotenv");
 const { initDB } = require("./config/db");
 const apiRoutes = require("./routes/api");
+const { startRepairWorker } = require("./workers/repairWorker");
 
 dotenv.config();
 
@@ -49,6 +50,9 @@ app.get("*", (req, res) => {
 // Start Server & Initialize Database
 async function start() {
   await initDB();
+  if (process.env.DISABLE_EMBEDDED_WORKER !== "true") {
+    startRepairWorker();
+  }
   app.listen(PORT, () => {
     console.log(`========================================================`);
     console.log(`🚀 Sweeyam Main Service Backend running on port ${PORT}`);

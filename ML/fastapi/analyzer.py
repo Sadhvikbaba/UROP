@@ -4,6 +4,7 @@ import json
 import time
 import requests
 import numpy as np
+from collections import deque
 from typing import Dict, List, Any, Optional
 from urllib.parse import urlparse
 from sklearn.ensemble import IsolationForest
@@ -42,6 +43,7 @@ class ClientTelemetryBuffer:
         key = cls._normalize_key(target_url)
         if key not in cls._store:
             cls._store[key] = {
+                "original_url": target_url,
                 "injected_status": None,
                 "injected_latency_ms": None,
                 "status_message": None,
@@ -49,6 +51,8 @@ class ClientTelemetryBuffer:
                 "errors": [],
             }
         entry = cls._store[key]
+        if target_url:
+            entry["original_url"] = target_url
 
         if event_type == "status":
             entry["injected_status"] = code
@@ -76,7 +80,10 @@ class ClientTelemetryBuffer:
 
     @classmethod
     def get_all_active_targets(cls) -> List[str]:
-        return list(cls._store.keys())
+        return [
+            entry.get("original_url") or key
+            for key, entry in cls._store.items()
+        ]
 
 
 class TargetResolver:
@@ -84,7 +91,15 @@ class TargetResolver:
 
     @staticmethod
     def get_registered_targets() -> List[str]:
-        targets = set()
+        # Deduplicate by normalized URL (strip trailing slash, lowercase) so the same target is never analyzed twice
+        targets_by_norm: Dict[str, str] = {}
+
+        def _add_target(url: Optional[str]):
+            if not url or not (url.startswith("http://") or url.startswith("https://")):
+                return
+            norm = url.rstrip("/").lower()
+            if norm not in targets_by_norm:
+                targets_by_norm[norm] = url
 
         # 1. Try reading targets.json
         if os.path.exists(TARGETS_FILE_PATH):
@@ -93,7 +108,7 @@ class TargetResolver:
                     content = json.load(f)
                     for item in content:
                         for target in item.get("targets", []):
-                            targets.add(target)
+                            _add_target(target)
             except Exception as e:
                 print(f"[TargetResolver] Notice: reading {TARGETS_FILE_PATH} failed: {e}")
 
@@ -105,17 +120,15 @@ class TargetResolver:
                 for target in data:
                     discovered_labels = target.get("discoveredLabels", {})
                     instance = discovered_labels.get("__param_target") or target.get("labels", {}).get("instance")
-                    if instance and (instance.startswith("http://") or instance.startswith("https://")):
-                        targets.add(instance)
+                    _add_target(instance)
         except Exception:
             pass
 
         # 3. Include any targets actively reporting client telemetry
         for t in ClientTelemetryBuffer.get_all_active_targets():
-            if t.startswith("http://") or t.startswith("https://"):
-                targets.add(t)
+            _add_target(t)
 
-        return list(targets)
+        return list(targets_by_norm.values())
 
 
 class PrometheusCollector:
@@ -226,10 +239,69 @@ class LokiCollector:
 
 
 class MetricAnomalyDetector:
-    """Analyzes Prometheus metrics using thresholding and IsolationForest."""
+    """Analyzes Prometheus metrics using thresholding and active IsolationForest."""
 
-    def __init__(self):
+    def __init__(self, min_samples: Optional[int] = None, buffer_size: Optional[int] = None):
         self.model = IsolationForest(contamination=0.1, random_state=42)
+        self.min_samples = min_samples if min_samples is not None else int(os.getenv("IF_MIN_SAMPLES", "5"))
+        self.buffer_size = buffer_size if buffer_size is not None else int(os.getenv("IF_BUFFER_SIZE", "200"))
+        self.history_buffers: Dict[str, deque] = {}
+
+    @staticmethod
+    def _normalize_target(target: Optional[str]) -> str:
+        return (target or "default").rstrip("/").lower()
+
+    def _run_isolation_forest(
+        self,
+        target_url: Optional[str],
+        probe_success: Optional[float],
+        status_code: Optional[int],
+        latency: Optional[float],
+    ) -> Dict[str, Any]:
+        target_key = self._normalize_target(target_url)
+        if target_key not in self.history_buffers:
+            self.history_buffers[target_key] = deque(maxlen=self.buffer_size)
+
+        feature_vector = [
+            float(probe_success) if probe_success is not None else 1.0,
+            float(status_code) if status_code is not None else 200.0,
+            float(latency) if latency is not None else 0.0,
+        ]
+        buffer = self.history_buffers[target_key]
+        buffer.append(feature_vector)
+
+        if_info: Dict[str, Any] = {
+            "active": False,
+            "sample_count": len(buffer),
+            "min_samples": self.min_samples,
+            "prediction": 1,
+            "decision_score": 0.0,
+            "if_score": 0.0,
+        }
+
+        if len(buffer) < self.min_samples:
+            return if_info
+
+        X = np.array(list(buffer), dtype=float)
+        predictions = self.model.fit_predict(X)
+        decision_scores = self.model.decision_function(X)
+
+        latest_pred = int(predictions[-1])
+        latest_decision = float(decision_scores[-1])
+        if_score = 0.0
+        if latest_pred == -1:
+            # Map negative decision margin into a bounded [0.25, 0.55] anomaly contribution
+            if_score = float(min(max(0.25 - latest_decision, 0.25), 0.55))
+
+        if_info.update(
+            {
+                "active": True,
+                "prediction": latest_pred,
+                "decision_score": round(latest_decision, 4),
+                "if_score": round(if_score, 3),
+            }
+        )
+        return if_info
 
     def evaluate(self, metrics: Dict[str, Any]) -> Dict[str, Any]:
         probe_success = metrics.get("probe_success")
@@ -238,6 +310,14 @@ class MetricAnomalyDetector:
 
         score = 0.0
         reasons = []
+        if_info: Dict[str, Any] = {
+            "active": False,
+            "sample_count": 0,
+            "min_samples": self.min_samples,
+            "prediction": 1,
+            "decision_score": 0.0,
+            "if_score": 0.0,
+        }
 
         # If metric data is present
         if metrics.get("raw_available"):
@@ -266,6 +346,20 @@ class MetricAnomalyDetector:
                 elif latency > 1.5:
                     score += 0.30
                     reasons.append(f"High response latency ({latency:.2f}s)")
+
+            # 4. Active IsolationForest Multivariate Outlier Detection
+            if_info = self._run_isolation_forest(
+                target_url=metrics.get("target"),
+                probe_success=probe_success,
+                status_code=status_code,
+                latency=latency,
+            )
+            if if_info["active"] and if_info["prediction"] == -1:
+                score += if_info["if_score"]
+                reasons.append(
+                    f"IsolationForest detected multivariate metric outlier "
+                    f"(samples={if_info['sample_count']}, if_score={if_info['if_score']:.2f})"
+                )
         else:
             # When Prometheus metrics are not yet reporting for this target
             score = 0.0
@@ -273,6 +367,7 @@ class MetricAnomalyDetector:
         return {
             "metric_anomaly_score": min(score, 1.0),
             "reasons": reasons,
+            "isolation_forest": if_info,
         }
 
 
@@ -413,6 +508,7 @@ class MultiModalAnomalyEngine:
                 "score": round(metric_score, 3),
                 "metrics": metrics,
                 "reasons": metric_eval["reasons"],
+                "isolation_forest": metric_eval.get("isolation_forest", {}),
             },
             "log_analysis": {
                 "score": round(log_score, 3),

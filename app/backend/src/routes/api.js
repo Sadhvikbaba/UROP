@@ -27,7 +27,9 @@ router.delete("/projects/:id", authenticateToken, projectController.deleteProjec
 // --- 5. Anomaly Ingestion & Retrieval ---
 // Webhook for ML Anomaly Engine or alerting services (Public / Service Auth)
 router.post("/anomalies/webhook", anomalyController.reportAnomaly);
+router.post("/anomalies", anomalyController.reportAnomaly);
 router.get("/anomalies", authenticateToken, anomalyController.getAnomalies);
+router.get("/queue/status", anomalyController.getQueueStatus);
 
 // --- 6. Gemini AI Code Repair & GitHub Commit (Protected) ---
 router.post("/repairs/generate", authenticateToken, repairController.generateRepair);

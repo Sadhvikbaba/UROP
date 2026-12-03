@@ -1,5 +1,6 @@
 const { query, isDbConnected, inMemoryStore } = require("../config/db");
 const emailService = require("../services/emailService");
+const redisQueueService = require("../services/redisQueueService");
 
 // 1. Ingest Anomaly (from ML Model or Alert Hook)
 async function reportAnomaly(req, res) {
@@ -14,24 +15,24 @@ async function reportAnomaly(req, res) {
     let project = null;
     let user = null;
 
-    // Find matching project
+    // Find matching project (normalize trailing slashes and case)
     if (isDbConnected()) {
       const projRes = await query(
         `SELECT p.*, u.email as user_email 
          FROM projects p 
          JOIN users u ON u.id = p.user_id 
-         WHERE p.deployed_url = $1 OR p.deployed_url = $2`,
-        [cleanTarget, cleanTarget.replace(/\/$/, "")]
+         WHERE RTRIM(LOWER(p.deployed_url), '/') = RTRIM(LOWER($1), '/')
+         LIMIT 1`,
+        [cleanTarget]
       );
 
       if (projRes && projRes.rows.length > 0) {
         project = projRes.rows[0];
       }
     } else {
+      const normalizedTarget = cleanTarget.replace(/\/+$/, "").toLowerCase();
       project = inMemoryStore.projects.find(
-        (p) =>
-          p.deployed_url === cleanTarget ||
-          p.deployed_url.replace(/\/$/, "") === cleanTarget.replace(/\/$/, "")
+        (p) => p.deployed_url.replace(/\/+$/, "").toLowerCase() === normalizedTarget
       );
       if (project) {
         user = inMemoryStore.users.find((u) => u.id === project.user_id);
@@ -87,11 +88,23 @@ async function reportAnomaly(req, res) {
       });
     }
 
+    // Enqueue anomaly repair task in Redis queue for asynchronous AI worker processing
+    const queueInfo = await redisQueueService.enqueueRepairTask({
+      source: "backend_webhook",
+      anomalyId: anomaly.id,
+      projectId: project.id,
+      userId: project.user_id,
+      targetUrl: cleanTarget,
+      fusedScore: fusedScore || 0.85,
+      reasons: reasons || "Critical anomaly detected",
+    });
+
     return res.status(201).json({
       success: true,
-      message: "Anomaly logged and notification sent to project owner",
+      message: "Anomaly logged, notification sent, and repair task queued",
       anomaly,
       notifiedEmail: project.user_email,
+      queue: queueInfo,
     });
   } catch (err) {
     console.error("[Report Anomaly Error]", err);
@@ -140,7 +153,18 @@ async function getAnomalies(req, res) {
   }
 }
 
+// 3. Get Redis Queue & Worker Status
+async function getQueueStatus(req, res) {
+  try {
+    const status = await redisQueueService.getQueueStatus();
+    return res.json({ success: true, ...status });
+  } catch (err) {
+    return res.status(500).json({ error: "Failed to check queue status", message: err.message });
+  }
+}
+
 module.exports = {
   reportAnomaly,
   getAnomalies,
+  getQueueStatus,
 };
